@@ -398,32 +398,63 @@ gene_selector = html.Div([
     }),
 ], id="gene-selector-div", style={"marginBottom": "20px", "textAlign": "center"})
 
+# --- Minimum-expression control ---
+# A map draws every observation with a non-zero value, so low signal (ambient
+# RNA, lateral diffusion between spots) looks as widespread as real expression.
+# The threshold uses the units of the color bar and only affects the maps.
+def _expression_max(sample):
+    values = sample["X"].data if sp.issparse(sample["X"]) else sample["X"]
+    return float(values.max()) if values.size else 0.0
+
+
+MIN_EXPR_TOP = max(1, int(np.ceil(max(_expression_max(s) for s in samples))))
+MIN_EXPR_DEFAULT = min(
+    max(float(display_cfg.get("default_min_expression", 0)), 0.0), MIN_EXPR_TOP)
+
+# The always-visible value tooltip sits directly above the slider and would
+# otherwise cover the label.
+SLIDER_LABEL = {"display": "block", "marginBottom": "36px"}
+
+
+def min_expression_slider(slider_id, width):
+    """Slider hiding observations below a chosen expression value."""
+    mark_step = max(1, int(np.ceil(MIN_EXPR_TOP / 10)))
+    return html.Div([
+        html.Label("Minimum expression", style=SLIDER_LABEL),
+        dcc.Slider(id=slider_id, min=0, max=MIN_EXPR_TOP, step=0.25 * mark_step,
+                   value=MIN_EXPR_DEFAULT,
+                   marks={i: str(i) for i in range(0, MIN_EXPR_TOP + 1, mark_step)},
+                   tooltip={"always_visible": True}),
+    ], style={"width": width})
+
+
 # --- Spatial tab ---
 spatial_tab = dcc.Tab(label="Spatial", value="tab-spatial", children=[
     html.Div("Adjust point size, opacity and color scale:", style={"margin": "10px 0"}),
     html.Div([
         html.Div([
-            html.Label("Point size (px)"),
+            html.Label("Point size (px)", style=SLIDER_LABEL),
             dcc.Slider(id="spatial-size", min=0.5, max=40, step=0.5,
                        value=display_cfg.get("default_point_size", _default_pt_size),
                        marks={i: str(i) for i in [1, 5, 10, 20, 30, 40]},
                        tooltip={"always_visible": True}),
-        ], style={"width": "30%"}),
+        ], style={"width": "23%"}),
         html.Div([
-            html.Label("Opacity"),
+            html.Label("Opacity", style=SLIDER_LABEL),
             dcc.Slider(id="spatial-opacity", min=0.1, max=1, step=0.1,
                        value=display_cfg.get("default_opacity", 0.8),
                        marks={i/10: str(i/10) for i in range(1, 11)},
                        tooltip={"always_visible": True}),
-        ], style={"width": "30%"}),
+        ], style={"width": "23%"}),
+        min_expression_slider("spatial-min-expr", "23%"),
         html.Div([
             html.Label("Color scale"),
             dcc.Dropdown(id="color-scale",
                          options=[{"label": k, "value": k} for k in COLOR_SCALES],
                          value=display_cfg.get("default_colorscale", "Transparent-Green"),
                          clearable=False),
-        ], style={"width": "30%"}),
-    ], style={"display": "flex", "justifyContent": "space-between", "gap": "5%"}),
+        ], style={"width": "23%"}),
+    ], style={"display": "flex", "justifyContent": "space-between", "gap": "2%"}),
     dcc.Graph(id="spatial-plot", config=GRAPH_CONFIG, style={"height": f"{display_cfg.get('spatial_plot_height', 850)}px"}),
 ])
 
@@ -506,11 +537,15 @@ multi_tab = dcc.Tab(label="Multiple Genes", value="tab-multiple", children=[
     html.Div(" ", style={"margin": "10px 0"}),
     *multi_gene_rows,
     html.Div([
-        html.Label("Point size (px)"),
-        dcc.Slider(id="multi-size", min=0.5, max=40, step=0.5, value=3,
-                   marks={i: str(i) for i in [1, 5, 10, 20, 30, 40]},
-                   tooltip={"always_visible": True}),
-    ], style={"marginTop": "20px", "marginBottom": "20px"}),
+        html.Div([
+            html.Label("Point size (px)", style=SLIDER_LABEL),
+            dcc.Slider(id="multi-size", min=0.5, max=40, step=0.5, value=3,
+                       marks={i: str(i) for i in [1, 5, 10, 20, 30, 40]},
+                       tooltip={"always_visible": True}),
+        ], style={"width": "48%"}),
+        min_expression_slider("multi-min-expr", "48%"),
+    ], style={"display": "flex", "justifyContent": "space-between", "gap": "2%",
+              "marginTop": "20px", "marginBottom": "20px"}),
     dcc.Graph(id="multi-genes-plot", config=GRAPH_CONFIG, style={"height": f"{display_cfg.get('spatial_plot_height', 850)}px"}),
 ])
 
@@ -657,12 +692,15 @@ def filter_genes(search, current_value):
     results = gene_search_results(search, current_value)
 
     new_value = no_update
-    if s in gene_set:
-        new_value = s
-    else:
-        match = next((g for g in gene_set if g.lower() == s_lower), None)
-        if match:
-            new_value = match
+    # Select an exact match while typing only when no longer symbol starts the
+    # same way. Otherwise typing KRT10 stopped at KRT1 and lost the last digit.
+    if not any(len(g) > len(s) and g.lower().startswith(s_lower)
+               for g in gene_names):
+        if s in gene_set:
+            new_value = s
+        else:
+            new_value = next(
+                (g for g in gene_names if g.lower() == s_lower), no_update)
 
     check_val = new_value if new_value is not no_update else current_value
     if check_val and not any(o["value"] == check_val for o in results):
@@ -772,9 +810,10 @@ if has_umap:
     Output("spatial-plot", "figure"),
     [Input("gene", "value"), Input("spatial-size", "value"),
      Input("spatial-opacity", "value"), Input("color-scale", "value"),
-     Input("tabs-main", "value")]
+     Input("tabs-main", "value"), Input("spatial-min-expr", "value")]
 )
-def update_spatial(gene, size, opacity, color_scale_name, active_tab="tab-spatial"):
+def update_spatial(gene, size, opacity, color_scale_name, active_tab="tab-spatial",
+                   min_expr=0):
     if active_tab != "tab-spatial":
         return no_update
     hspacing = 0.02 if N_COLS <= 2 else 0.01
@@ -828,7 +867,7 @@ def update_spatial(gene, size, opacity, color_scale_name, active_tab="tab-spatia
                 continue
             start, end = sample_slice(si)
             e = expr[start:end]
-            mask = np.isfinite(e) & (e > 0)
+            mask = np.isfinite(e) & (e > 0) & (e >= (min_expr or 0))
             is_last = (si == scale_owner)
             fig.add_trace(go.Scattergl(
                 x=s["coords"][mask, 0], y=s["coords"][mask, 1], mode="markers",
@@ -857,7 +896,14 @@ def update_spatial(gene, size, opacity, color_scale_name, active_tab="tab-spatia
     for si in range(n_samples):
         row, col = subplot_index(si)
         _, yr = axis_ref(si)
-        fig.update_xaxes(scaleanchor=yr, scaleratio=1, row=row, col=col)
+        # Fixed extent: with autorange, a gene detected in only a few
+        # observations zoomed the panel onto them and the tissue was lost.
+        b = samples[si]["img_bounds"]
+        fig.update_xaxes(scaleanchor=yr, scaleratio=1, constrain="domain",
+                         autorange=False, range=[b["xmin"], b["xmax"]],
+                         row=row, col=col)
+        fig.update_yaxes(constrain="domain", autorange=False,
+                         range=[b["ymax"], b["ymin"]], row=row, col=col)
 
     base_height = display_cfg.get("spatial_plot_height", 850)
     plot_height = base_height if N_ROWS == 1 else int(base_height * 0.55 * N_ROWS)
@@ -987,7 +1033,8 @@ if markers_df is not None:
     [Input(f"mgene{i+1}", "value") for i in range(4)] +
     [Input(f"mgene{i+1}-enable", "value") for i in range(4)] +
     [Input(f"mgene{i+1}-opacity", "value") for i in range(4)] +
-    [Input("multi-size", "value"), Input("tabs-main", "value")]
+    [Input("multi-size", "value"), Input("tabs-main", "value"),
+     Input("multi-min-expr", "value")]
 )
 def update_multi(*args):
     active_tab = args[13] if len(args) > 13 else "tab-multiple"
@@ -997,6 +1044,7 @@ def update_multi(*args):
     enables = args[4:8]
     opacities = args[8:12]
     size = args[12]
+    min_expr = args[14] if len(args) > 14 else 0
 
     hspacing = 0.02 if N_COLS <= 2 else 0.01
     vspacing = 0.05 if N_ROWS > 1 else 0.02
@@ -1024,7 +1072,7 @@ def update_multi(*args):
                 continue
             start, end = sample_slice(si)
             e = expr[start:end]
-            mask = np.isfinite(e) & (e > 0)
+            mask = np.isfinite(e) & (e > 0) & (e >= (min_expr or 0))
             fig.add_trace(go.Scattergl(
                 x=s["coords"][mask, 0], y=s["coords"][mask, 1], mode="markers",
                 marker=dict(size=size, color=e[mask], colorscale=cscale,
@@ -1067,7 +1115,14 @@ def update_multi(*args):
     for si in range(n_samples):
         row, col = subplot_index(si)
         _, yr = axis_ref(si)
-        fig.update_xaxes(scaleanchor=yr, scaleratio=1, row=row, col=col)
+        # Fixed extent: with autorange, a gene detected in only a few
+        # observations zoomed the panel onto them and the tissue was lost.
+        b = samples[si]["img_bounds"]
+        fig.update_xaxes(scaleanchor=yr, scaleratio=1, constrain="domain",
+                         autorange=False, range=[b["xmin"], b["xmax"]],
+                         row=row, col=col)
+        fig.update_yaxes(constrain="domain", autorange=False,
+                         range=[b["ymax"], b["ymin"]], row=row, col=col)
 
     base_height = display_cfg.get("spatial_plot_height", 850)
     plot_height = base_height if N_ROWS == 1 else int(base_height * 0.55 * N_ROWS)

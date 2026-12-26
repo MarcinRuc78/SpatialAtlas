@@ -18,6 +18,8 @@ markers_csv: "/data/markers.csv"
 display:
   default_point_size: 4
   default_opacity: 0.7
+  # Hide values below this expression on the maps; 0 shows every spot with signal.
+  default_min_expression: 0
   default_colorscale: "Transparent-Green"
   spatial_plot_height: 800
   max_gene_dropdown: 500

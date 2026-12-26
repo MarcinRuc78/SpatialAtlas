@@ -2,6 +2,24 @@
 
 All notable changes to SpatialAtlas are documented in this file.
 
+## Unreleased
+
+### Added
+
+- "Minimum expression" slider in the Spatial and Multiple Genes tabs, hiding
+  observations below a chosen value on the maps. The starting value is set by
+  `display.default_min_expression` and defaults to 0, which shows the same
+  observations as before. UMAP, violin and heatmap views are not affected.
+
+### Fixed
+
+- Spatial and multi-gene panels keep the full extent of the tissue image.
+  Previously a gene detected in only a few observations zoomed the panel onto
+  them and the tissue could disappear from view.
+- Typing a gene symbol no longer stops at a shorter symbol with the same
+  beginning, e.g. `KRT1` while typing `KRT10`.
+- Slider labels are no longer covered by the value tooltips.
+
 ## 1.1.1 — 2026-09-18
 
 Patch release.
