@@ -111,6 +111,8 @@ markers_csv: "../examples/01_public_visium/output/markers.csv"
 display:
   default_point_size: 2.5
   default_opacity: 0.6
+  # Hide values below this expression on the maps; 0 shows every spot with signal.
+  default_min_expression: 0
   default_colorscale: "Transparent-Green"
   spatial_plot_height: 850
   max_gene_dropdown: 500

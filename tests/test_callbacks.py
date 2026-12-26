@@ -146,3 +146,54 @@ def test_single_sample_atlas_has_no_umap_tab(single_app_module):
     figure = single_app_module.update_spatial(SHARED, 3, 0.8, "Viridis",
                                               "tab-spatial")
     assert len(figure.data) == 1
+
+
+def _points(figure):
+    return sum(len(trace.x) for trace in figure.data)
+
+
+def test_spatial_panels_keep_the_tissue_extent_for_sparse_genes(app_module):
+    figure = app_module.update_spatial(SHARED, 3, 0.8, "Viridis", "tab-spatial",
+                                       app_module.MIN_EXPR_TOP)
+    for index, sample in enumerate(app_module.samples):
+        suffix = "" if index == 0 else str(index + 1)
+        bounds = sample["img_bounds"]
+        assert tuple(figure.layout[f"xaxis{suffix}"].range) == (
+            bounds["xmin"], bounds["xmax"])
+        assert tuple(figure.layout[f"yaxis{suffix}"].range) == (
+            bounds["ymax"], bounds["ymin"])
+
+
+def test_minimum_expression_hides_only_lower_values(app_module):
+    expr = app_module.get_expr(SHARED)
+    detected = expr[expr > 0]
+    threshold = float(np.median(detected))
+    default = app_module.update_spatial(SHARED, 3, 0.8, "Viridis", "tab-spatial")
+    limited = app_module.update_spatial(SHARED, 3, 0.8, "Viridis", "tab-spatial",
+                                        threshold)
+    assert _points(default) == detected.size
+    assert _points(limited) == int((detected >= threshold).sum()) < detected.size
+
+
+def test_minimum_expression_applies_to_the_multi_gene_view(app_module):
+    expr = app_module.get_expr(SHARED)
+    threshold = float(np.median(expr[expr > 0]))
+    figure = app_module.update_multi(
+        SHARED, None, None, None, ["on"], [], [], [], 0.8, 0.8, 0.8, 0.8,
+        3, "tab-multiple", threshold)
+    assert _points(figure) == int((expr >= threshold).sum())
+
+
+def test_typing_does_not_stop_at_a_shorter_symbol(app_module, monkeypatch):
+    from dash import no_update
+
+    genes = ["KRT1", "KRT10", "SFN"]
+    monkeypatch.setattr(app_module, "gene_names", genes)
+    monkeypatch.setattr(app_module, "gene_set", set(genes))
+    monkeypatch.setattr(app_module, "gene_options",
+                        [{"label": g, "value": g} for g in genes])
+    options, value = app_module.filter_genes("KRT1", None)
+    assert value is no_update
+    assert [o["value"] for o in options] == ["KRT1", "KRT10"]
+    assert app_module.filter_genes("KRT10", None)[1] == "KRT10"
+    assert app_module.filter_genes("sfn", None)[1] == "SFN"
